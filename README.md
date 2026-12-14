@@ -30,7 +30,7 @@ If you don't specify a directory, it will try to find the program in the system 
 
 ### Creating a virtual machine
 
-Pressing the "New" button will launch the VM creation wizard. There, you can assign a name, hardware, and devices. The configuration is saved to a JSON file in the application root directory.
+Pressing the "New" button will launch the VM creation wizard. There, you can assign a name, hardware, and devices, including the pointing device. Choose **PS/2 Mouse (relative)** for guests that do not support QEMU's USB tablet. The configuration is saved to a JSON file in the application root directory.
 
 ### Running a virtual machine
 
@@ -38,7 +38,7 @@ To start your virtual machine, press "Start". For now, the program only launches
 
 ### Editing a virtual machine
 
-You can edit a VM by pressing the "Edit" button in the interface. There, you can modify the hardware, change disks and media, add more devices, and modify QEMU flags.
+You can edit a VM by pressing the "Edit" button in the interface. There, you can modify the hardware, change disks and media, choose the pointing device, add more devices, and modify QEMU flags. Existing VM configurations without a pointing-device setting keep the USB tablet behavior.
 
 
 For more advanced use of your VM, you can use QEMU flags. These are commands that are added to the end of the VM startup command. You can find a list of these flags in the [official QEMU documentation.](https://www.qemu.org/docs/master/system/invocation.html)  

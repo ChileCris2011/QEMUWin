@@ -325,11 +325,15 @@ class VMProcess:
         #        f"driver=dsound,model={audio}"
         #    ]
 
-        cmd += [
-            "-usb",
-            "-device",
-            "usb-tablet"
-        ]
+        pointing_device = self.config.get("pointing_device", "usb-tablet")
+        if pointing_device == "usb-tablet":
+            cmd += [
+                "-usb",
+                "-device",
+                "usb-tablet"
+            ]
+        elif pointing_device != "ps2":
+            raise ValueError(f"Unsupported pointing device: {pointing_device}")
 
 
         boot_order = self.config.get("boot")
