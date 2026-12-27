@@ -1,6 +1,3 @@
-# Unreleased
-- Added a per-VM pointing-device choice between the USB tablet and the PS/2 mouse.
-
 # v1.1.0  
 **Second release of QEMUWin. All issues are solved, plus:**
 
