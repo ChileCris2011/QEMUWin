@@ -88,6 +88,9 @@ class VMListWidget(QListWidget):
             resume_action.setDisabled(True)
             pause_action.setDisabled(True)
 
+        edit_action.setEnabled(state.value == "stopped")
+        delete_action.setEnabled(state.value == "stopped")
+
         action = menu.exec(self.mapToGlobal(position))
 
         if action == start_action:

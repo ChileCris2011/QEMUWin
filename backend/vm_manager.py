@@ -38,12 +38,16 @@ class VMManager:
         if name in self.processes:
             raise RuntimeError("Cannot edit running VM")
         
-        if (data.get("name") != name):
-            self.config.delete_vm(name)
-            name = data.get("name")
+        new_name = data.get("name")
+        if not new_name or not new_name.strip():
+            raise ValueError("You must specify a VM name")
 
-
-        self.config.save_vm(name, data)
+        if new_name != name:
+            if self.vm_exists(new_name):
+                raise ValueError(f"A VM named '{new_name}' already exists")
+            self.config.rename_vm(name, data)
+        else:
+            self.config.save_vm(name, data)
 
     def delete_vm(self, name):
         if name in self.processes:
@@ -105,7 +109,7 @@ class VMManager:
         try:
             vm.start()
         except Exception:
-            self._remove_process(name)
+            self._remove_process(vm)
             raise
 
         return {
@@ -137,18 +141,18 @@ class VMManager:
         if self.on_vm_state_changed:
             self.on_vm_state_changed(name, state)
 
-    def _vm_stopped(self, name):
-        self._remove_process(name)
-        
-        if self.vm_stopped:
-            self.vm_stopped(name)
+    def _vm_stopped(self, vm):
+        if self._remove_process(vm) and self.vm_stopped:
+            self.vm_stopped(vm.name)
 
-    def _remove_process(self, name):
-        if name in self.processes:
-            process = self.processes[name]
-            self.port_manager.release_port(process.qmp_port)
-            del self.processes[name]
-            print(self.processes)
+    def _remove_process(self, vm):
+        # The name may already belong to a newer process of the same VM.
+        if self.processes.get(vm.name) is not vm:
+            return False
+
+        self.port_manager.release_port(vm.qmp_port)
+        del self.processes[vm.name]
+        return True
 
     def get_state(self, name):
         if name in self.processes:
@@ -159,6 +163,16 @@ class VMManager:
 
         final_storage = []
 
+        # Check every new disk before creating any of them.
+        new_paths = set()
+        for disk in config.get("storage", []):
+            if disk.get("mode") == "create":
+                path = self._new_disk_path(disk)
+                key = os.path.normcase(os.path.abspath(path))
+                if key in new_paths or os.path.exists(path):
+                    raise FileExistsError(f"Disk image already exists: {path}")
+                new_paths.add(key)
+
         dsk = 0
         for disk in config.get("storage", []):
 
@@ -166,7 +180,7 @@ class VMManager:
 
             if mode == "create":
                 self._create_disk_file(disk)
-                disk["path"] = os.path.normpath(os.path.join(disk["path"], f"{disk["name"]}.{disk["fmat"]}"))
+                disk["path"] = self._new_disk_path(disk)
                 disk.pop("size", None)
                 disk.pop("fmat", None)
                 disk.pop("name")
@@ -196,9 +210,18 @@ class VMManager:
         return config
 
 
+    @staticmethod
+    def _new_disk_path(disk):
+        return os.path.normpath(os.path.join(disk["path"], f"{disk["name"]}.{disk["fmat"]}"))
+
     def _create_disk_file(self, disk):
 
-        path = os.path.join(disk["path"], f"{disk["name"]}.{disk["fmat"]}")
+        path = self._new_disk_path(disk)
+
+        # qemu-img would silently overwrite it
+        if os.path.exists(path):
+            raise FileExistsError(f"Disk image already exists: {path}")
+
         size = disk["size"]
         fmt = disk["fmat"]
 

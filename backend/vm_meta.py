@@ -1,6 +1,7 @@
 import json
+import logging
 import os
-from backend.config_manager import ConfigManager
+from backend.config_manager import ConfigManager, write_json_atomic
 
 class VMMetadata:
     def __init__(self, path):
@@ -10,16 +11,17 @@ class VMMetadata:
     def save(self, data: dict, name):
         metadata_name = data.get("name") or name
         path = self._find_metadata_path_by_name(metadata_name) or self._available_metadata_path(metadata_name)
-        with open(path, "w", encoding="utf-8") as f:
-            json.dump(data, f, indent=4)
+        write_json_atomic(path, data)
 
     def load(self, name):
         path = self._resolve_metadata_path(name)
         if not path or not os.path.exists(path):
             return None
         
-        with open(path, "r", encoding="utf-8") as f:
-            return json.load(f)
+        data = self._read_metadata(path)
+        if data is None:
+            logging.error("Ignoring unreadable VM metadata file %s", path)
+        return data
 
     def delete(self, name):
         path = self._resolve_metadata_path(name)
@@ -32,18 +34,22 @@ class VMMetadata:
             if os.path.isfile(path) and filename.endswith(".json"):
                 yield path
 
+    @staticmethod
+    def _read_metadata(path):
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                data = json.load(f)
+        except (OSError, ValueError):
+            return None
+        return data if isinstance(data, dict) else None
+
     def _resolve_metadata_path(self, name):
         return self._find_metadata_path_by_name(name) or self._legacy_metadata_path(name)
 
     def _find_metadata_path_by_name(self, name):
         for path in self._iter_metadata_paths():
-            try:
-                with open(path, "r", encoding="utf-8") as f:
-                    data = json.load(f)
-            except (OSError, json.JSONDecodeError):
-                continue
-
-            if data.get("name") == name:
+            data = self._read_metadata(path)
+            if data is not None and data.get("name") == name:
                 return path
 
         return None
@@ -72,10 +78,8 @@ class VMMetadata:
         if not os.path.exists(path):
             return path
 
-        try:
-            with open(path, "r", encoding="utf-8") as f:
-                data = json.load(f)
-        except (OSError, json.JSONDecodeError):
+        data = self._read_metadata(path)
+        if data is None:
             return path
 
         if not data.get("name") or data.get("name") == name:

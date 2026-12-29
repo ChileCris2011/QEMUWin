@@ -184,6 +184,11 @@ class QMPClient:
 
         return response
 
+    def wait_closed(self, timeout=None):
+        """Wait until every message sent before the connection closed was handled."""
+        if self._reader_thread:
+            self._reader_thread.join(timeout)
+
     def close(self):
         self._running = False
         if self.sock:

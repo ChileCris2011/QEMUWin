@@ -10,7 +10,7 @@ class CpuPage(QWidget):
         cpu = vm_config["cpu"]
 
         self.model = QComboBox()
-        self.model.addItems(["athlon", "core2duo", "coreduo", "kvm32", "kvm64", "n270", "pentium", "pentium2", "pentium3", "phenom", "qemu32", "qemu64", "base", "host", "max" , "486", "Broadwell", "Cascadelake-Server", "ClearwaterForest", "Conroe", "Cooperlake", "Denverton", "Dhyana", "EPYC", "EPIC-Genoa", "EPIC-IBPB", "EPYC-Milan", "EPYC-Rome", "EPIC-Turin", "GraniteRapids", "Haswell", "Icelake-Server", "IvyBridge", "KnightsMill", "Nehalem", "Opteron_G1", "Opteron_G2", "Opteron_G3", "Opteron_G4", "Opteron_G5", "Penryn", "SandyBridge", "SapphireRapids", "SierraForest", "Skylake-Client", "Skylake-Server", "Snowridge", "Westmere", "YongFeng"])
+        self.model.addItems(["athlon", "core2duo", "coreduo", "kvm32", "kvm64", "n270", "pentium", "pentium2", "pentium3", "phenom", "qemu32", "qemu64", "base", "host", "max" , "486", "Broadwell", "Cascadelake-Server", "ClearwaterForest", "Conroe", "Cooperlake", "Denverton", "Dhyana", "EPYC", "EPYC-Genoa", "EPYC-IBPB", "EPYC-Milan", "EPYC-Rome", "EPYC-Turin", "GraniteRapids", "Haswell", "Icelake-Server", "IvyBridge", "KnightsMill", "Nehalem", "Opteron_G1", "Opteron_G2", "Opteron_G3", "Opteron_G4", "Opteron_G5", "Penryn", "SandyBridge", "SapphireRapids", "SierraForest", "Skylake-Client", "Skylake-Server", "Snowridge", "Westmere", "YongFeng"])
 
         self.sockets = QSpinBox()
         self.sockets.setRange(1, 8)
@@ -21,7 +21,8 @@ class CpuPage(QWidget):
         self.threads = QSpinBox()
         self.threads.setRange(1, 8)
 
-        self.model.setCurrentText(cpu["model"])
+        # Older versions saved some EPYC models with a typo
+        self.model.setCurrentText(cpu["model"].replace("EPIC-", "EPYC-"))
         #self.sockets.setValue(cpu.get("sockets", 1))
         self.cores.setValue(cpu["cores"])
         #self.threads.setValue(cpu.get("threads", 1))

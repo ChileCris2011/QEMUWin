@@ -51,6 +51,13 @@ class MainWindow(QMainWindow):
             erdiag.exec()
             logging.exception(error_trace)
 
+        unreadable = self.config_man.list_unreadable_files()
+        if unreadable:
+            file_list = "\n".join(os.path.abspath(path) for path in unreadable)
+            logging.error(f"Unreadable VM config files were skipped:\n{file_list}")
+            erdiag = ErrorDialog("Some VM config files can't be read and were skipped", file_list)
+            erdiag.exec()
+
         self.process.update(self.manager.restore_vms())
         logging.debug("VMs restored")
         
@@ -174,8 +181,16 @@ class MainWindow(QMainWindow):
         name = self.vm_list.get_selected()
         if not name:
             return
-         
-        self.edit_window = EditVMWindow(self.config_man.load_vm(name), self.vm_list)
+
+        if self.manager.get_state(name).value != "stopped":
+            QMessageBox.warning(
+                self,
+                "Cannot Edit",
+                "Cannot edit a running VM."
+            )
+            return
+
+        self.edit_window = EditVMWindow(self.config_man.load_vm(name), self.vm_list, self.manager)
         
         self.edit_window.show()
 
@@ -327,7 +342,7 @@ class MainWindow(QMainWindow):
         else:
             self.btn_start.setIcon(self.icon_manager.get_icon("stop"))
             self.btn_start.setText("Stop")
-            self.btn_start.setEnabled(True)
+            self.btn_start.setEnabled(state.value != "stopping")
             
         
         if state.value == "paused":
@@ -344,7 +359,7 @@ class MainWindow(QMainWindow):
             self.btn_pause.setDisabled(True)
 
 
-        self.btn_kill.setEnabled(state.value == "running" or state.value == "paused")
+        self.btn_kill.setEnabled(state.value in ("running", "paused", "stopping"))
         self.btn_edit.setDisabled(state.value != "stopped")
         self.btn_delete.setDisabled(state.value != "stopped")
 
