@@ -1,4 +1,4 @@
-from PyQt6.QtWidgets import QWidget, QFormLayout, QLineEdit, QComboBox
+from PyQt6.QtWidgets import QWidget, QFormLayout, QLineEdit, QComboBox, QSpacerItem
 
 
 class OverviewPage(QWidget):
@@ -23,10 +23,18 @@ class OverviewPage(QWidget):
         self.boot.addItems(self.dboot)
         self.boot.setCurrentText(self.dboot[self.iboot.index(vm_config.get("boot", "c"))])
 
+        self.pointing_device = QComboBox()
+        self.pointing_device.addItem("USB Tablet (absolute)", "usb-tablet") # idk how i didn't know about ids til now
+        self.pointing_device.addItem("PS/2 Mouse (relative)", "ps2")
+        current_device = vm_config.get("pointing_device", "usb-tablet")
+        self.pointing_device.setCurrentIndex(self.pointing_device.findData(current_device))
+
         layout.addRow("Name:", self.name)
         layout.addRow("Machine Type:", self.machine)
         layout.addRow("Firmware:", self.firmware)
+        layout.addItem(QSpacerItem(20, 20))
         layout.addRow("Boot from:", self.boot)
+        layout.addRow("Pointing device:", self.pointing_device)
 
         self.setLayout(layout)
 
@@ -35,5 +43,6 @@ class OverviewPage(QWidget):
             "name": self.name.text(),
             "machine": self.machine.currentText(),
             "firmware": self.firmware.currentText(),
-            "boot": self.iboot[self.boot.currentIndex()]
+            "boot": self.iboot[self.boot.currentIndex()],
+            "pointing_device": self.pointing_device.currentData()
         }

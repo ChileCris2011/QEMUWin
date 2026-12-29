@@ -18,12 +18,11 @@ from frontend.edit_window.pages.audio_page import AudioPage
 from frontend.edit_window.pages.video_page import VideoPage
 from frontend.edit_window.pages.usb_page import UsbPage
 from frontend.edit_window.pages.args_page import ArgsPage
-from frontend.edit_window.pages.pointing_device_page import PointingDevicePage
 
 # Add device dialog
 from frontend.edit_window.dialogs.add_device_dialog import AddDeviceDialog
 
-import copy
+import copy, logging
 
 class EditVMWindow(QMainWindow):
     def __init__(self, vm_config, vm_list,app =QApplication):
@@ -146,8 +145,6 @@ class EditVMWindow(QMainWindow):
             self.add_page("USB Controller", UsbPage(
                 {"model": self.vm_config.get("usb")}
             ))
-
-        self.add_page("Pointing Device", PointingDevicePage(self.vm_config))
         
         # Qargs
         self.add_page("QEMU args", ArgsPage(self.vm_config))
@@ -264,15 +261,15 @@ class EditVMWindow(QMainWindow):
                 elif "usb" in data:
                     new_config["usb"] = data["usb"]
 
-                elif "pointing_device" in data:
-                    new_config["pointing_device"] = data["pointing_device"]
-
                 elif "name" in data:
                     new_config.update(data)
 
                 elif "args" in data:
                     for arg in data["args"]:
                         args.append(arg)
+                    if data["args"]:
+                        logging.warning("Aditional arguments found. Be careful!")
+                        logging.warning(" ".join(data["args"]))
 
 
         new_config["storage"] = storage
@@ -281,7 +278,7 @@ class EditVMWindow(QMainWindow):
         new_config["qargs"] = args
         new_config["version"] = 2
 
-        print(f"New config: {new_config}\n\n")
+        logging.debug(f"New config: {new_config}\n\n")
 
         return new_config
 
