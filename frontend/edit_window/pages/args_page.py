@@ -3,14 +3,11 @@ from PyQt6.QtWidgets import (
     QLineEdit, QLabel
 )
 
-
 class ArgsPage(QWidget):
     def __init__(self, config):
         super().__init__()
 
         args = " ".join(config.get("qargs"))
-
-        print(f"Args received: {args}\n\n")
 
         layout = QFormLayout()
 

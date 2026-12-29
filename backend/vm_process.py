@@ -164,6 +164,12 @@ class VMProcess:
 
         cmd = [executable]
 
+        systemUuid = self.config.get("uuid")
+        cmd += [
+            "-uuid",
+            str(systemUuid)
+        ]
+
         machine = self.config.get("machine")
         if machine == "pc-i440fx":
             machine = "pc"
@@ -340,11 +346,15 @@ class VMProcess:
         #        f"driver=dsound,model={audio}"
         #    ]
 
-        cmd += [
-            "-usb",
-            "-device",
-            "usb-tablet"
-        ]
+        pointing_device = self.config.get("pointing_device", "usb-tablet")
+        if pointing_device == "usb-tablet":
+            cmd += [
+                "-usb",
+                "-device",
+                "usb-tablet"
+            ]
+        elif pointing_device != "ps2":
+            raise ValueError(f"Unsupported pointing device: {pointing_device}")
 
         # After -usb, because usb-net needs a USB bus
         self._add_network_args(cmd)
