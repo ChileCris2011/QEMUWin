@@ -59,6 +59,16 @@ class GuiTests(AppTestCase):
         self.assertEqual(self.manager.list_vms(), ["B"])
         self.assertFalse(editor.isVisible())
 
+    def test_editor_keeps_settings_without_a_page(self):
+        extra = {"uuid": "some-uuid", "enable_whpx": True, "qmp_port": 5000}
+        self.manager.config.save_vm("A", make_config("A", **extra))
+        window = self.window()
+        window._edit_vm()
+        window.edit_window.pages[0].name.setText("B")
+        window.edit_window.apply_changes()
+        saved = self.manager.config.load_vm("B")
+        self.assertEqual({key: saved.get(key) for key in extra}, extra)
+
     def test_stopping_vm_can_only_be_killed(self):
         window = self.window()
         self.set_state(VMState.STOPPING)

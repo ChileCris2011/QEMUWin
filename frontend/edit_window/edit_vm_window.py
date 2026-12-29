@@ -214,7 +214,8 @@ class EditVMWindow(QMainWindow):
 
     def collect_all_data(self):
 
-        new_config = {}
+        # Keep the settings that have no page, such as the UUID
+        new_config = copy.deepcopy(self.vm_config)
 
         storage = []
         media = []

@@ -34,8 +34,10 @@ class CommandTests(AppTestCase):
 
     def network_args(self, **changes):
         command = self.command(**changes)
-        end = command.index("-boot")
-        return command[command.index("usb-tablet") + 1:end]
+        start = command.index("-vga") + 2
+        if "usb-tablet" in command:
+            start = command.index("usb-tablet") + 1
+        return command[start:command.index("-boot")]
 
     def test_no_network_disables_default_card(self):
         for network in ([], [{"type": "None", "model": "e1000"}]):
@@ -52,6 +54,20 @@ class CommandTests(AppTestCase):
             "-netdev", "user,id=net0", "-device", "rtl8139,netdev=net0",
             "-netdev", "user,id=net1", "-device", "usb-net,netdev=net1",
         ])
+
+    def test_usb_card_gets_a_usb_bus_without_the_tablet(self):
+        network = [{"type": "User (NAT)", "model": "usb-net"}] * 2
+        self.assertEqual(self.network_args(network=network, pointing_device="ps2"), [
+            "-usb",
+            "-netdev", "user,id=net0", "-device", "usb-net,netdev=net0",
+            "-netdev", "user,id=net1", "-device", "usb-net,netdev=net1",
+        ])
+
+    def test_uuid_is_optional(self):
+        self.assertNotIn("-uuid", self.command())
+        self.assertNotIn("-uuid", self.command(uuid=None))
+        command = self.command(uuid="some-uuid")
+        self.assertEqual(command[command.index("-uuid") + 1], "some-uuid")
 
     def test_unsupported_choices_fall_back_with_a_warning(self):
         for net in ({"type": "Bridged", "model": "e1000"}, {"type": "User (NAT)", "model": "rocker"}):

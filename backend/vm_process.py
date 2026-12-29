@@ -164,11 +164,10 @@ class VMProcess:
 
         cmd = [executable]
 
-        systemUuid = self.config.get("uuid")
-        cmd += [
-            "-uuid",
-            str(systemUuid)
-        ]
+        # VMs created by older versions don't have one
+        system_uuid = self.config.get("uuid")
+        if system_uuid:
+            cmd += ["-uuid", str(system_uuid)]
 
         machine = self.config.get("machine")
         if machine == "pc-i440fx":
@@ -356,7 +355,6 @@ class VMProcess:
         elif pointing_device != "ps2":
             raise ValueError(f"Unsupported pointing device: {pointing_device}")
 
-        # After -usb, because usb-net needs a USB bus
         self._add_network_args(cmd)
 
         boot_order = self.config.get("boot")
@@ -419,6 +417,9 @@ class VMProcess:
             if model not in self.NIC_MODELS:
                 logging.warning("%s can't be used as a network card. Using %s", model, self.DEFAULT_NIC_MODEL)
                 model = self.DEFAULT_NIC_MODEL
+
+            if model == "usb-net" and "-usb" not in cmd:
+                cmd += ["-usb"]
 
             cmd += [
                 "-netdev", f"user,id=net{index}",
