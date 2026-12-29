@@ -1,3 +1,4 @@
+import os
 import unittest
 from unittest.mock import MagicMock, patch
 
@@ -5,9 +6,12 @@ from support import AppTestCase, make_config
 
 from PyQt6.QtWidgets import QApplication
 
+from backend.single_instance import acquire_instance_lock
 from backend.vm_manager import VMManager
 from backend.vm_state import VMState
 from frontend.create_wizard.pages.page_cpu_memory import PageCpuMemory
+from frontend.create_wizard.pages.page_install import PageInstall
+from frontend.edit_window.dialogs.pages.new_disk import NewDiskPage
 from frontend.edit_window.pages.cpu_page import CpuPage
 from gui.main_window import MainWindow
 
@@ -75,8 +79,61 @@ class GuiTests(AppTestCase):
         page = PageCpuMemory()
         models = [page.cpu_model.itemText(i) for i in range(page.cpu_model.count())]
         self.assertFalse([model for model in models if model.startswith("EPIC")])
+        self.assertEqual(page.get_data()["cpu"]["model"], "qemu64")
         old = CpuPage(make_config("A", cpu={"model": "EPIC-Genoa", "cores": 1}))
         self.assertEqual(old.get_data()["cpu"]["model"], "EPYC-Genoa")
+
+    def test_only_one_instance_gets_the_lock(self):
+        first = acquire_instance_lock()
+        self.assertIsNotNone(first)
+        self.assertIsNone(acquire_instance_lock())
+        first.unlock()
+        second = acquire_instance_lock()
+        self.assertIsNotNone(second)
+        second.unlock()
+
+    def test_removed_install_media_is_not_attached(self):
+        page = PageInstall()
+        media = [
+            {"type": "Floppy", "path": "a.img", "bus": "fdc"},
+            {"type": "Floppy", "path": "b.img", "bus": "fdc"},
+            {"type": "CD-ROM", "path": "C:/iso/a,b.iso", "bus": "ide"},
+        ]
+        with patch("frontend.create_wizard.pages.page_install.AddMediaDialog") as dialog:
+            for item in media:
+                dialog.return_value.get_data.return_value = item
+                page.add_media()
+            self.assertFalse(dialog.call_args.args[0])
+            self.assertFalse(page.toomuchfloppys.isHidden())
+        page.media_list.setCurrentRow(0)
+        page.remove_media()
+        self.assertEqual(page.get_data(), {"media": media[1:]})
+        self.assertTrue(page.toomuchfloppys.isHidden())
+
+    def test_new_disk_in_editor(self):
+        data = {"mode": "create", "name": "new", "fmat": "raw", "path": os.getcwd(), "size": 1, "bus": "sata"}
+        page = NewDiskPage(app)
+        with (patch("frontend.create_wizard.dialogs.create_disk_dialog.CreateDiskDialog") as dialog,
+              patch("backend.vm_manager.subprocess.run") as run,
+              patch("frontend.edit_window.dialogs.pages.new_disk.QMessageBox.warning") as warning):
+            run.return_value.returncode = 0
+            dialog.return_value.get_data.return_value = data
+
+            dialog.return_value.exec.return_value = 0
+            page.new_disk()
+            run.assert_not_called()
+            self.assertEqual(page.get_data()["path"], "")
+
+            dialog.return_value.exec.return_value = 1
+            page.new_disk()
+            path = os.path.join(os.getcwd(), "new.raw")
+            self.assertEqual(page.get_data(), {"path": path, "bus": "sata"})
+            warning.assert_not_called()
+
+            open(path, "w").close()
+            page.new_disk()
+            warning.assert_called_once()
+            self.assertEqual(run.call_count, 1)
 
 
 if __name__ == "__main__":

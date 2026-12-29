@@ -1,10 +1,12 @@
 import os
+import socket
 import threading
 import unittest
 from unittest.mock import MagicMock, patch
 
 from support import SETTINGS, AppTestCase, make_config
 
+from backend.qmp_client import QMPClient
 from backend.vm_manager import VMManager
 from backend.vm_process import VMProcess
 from backend.vm_state import VMState
@@ -70,8 +72,60 @@ class CommandTests(AppTestCase):
         with patch.dict(os.environ, {"PATH": ""}), self.assertRaises(FileNotFoundError):
             self.command()
 
+    def drives(self, **changes):
+        command = self.command(**changes)
+        return [command[i + 1] for i, arg in enumerate(command) if arg == "-drive"]
+
+    def test_disk_format_comes_from_the_extension(self):
+        cases = {"a.qcow2": ",format=qcow2", "a.RAW": ",format=raw", "a.img": "", "a,b.raw": ",format=raw"}
+        for bus in ("virtio", "scsi", "ide", "sata"):
+            for name, expected in cases.items():
+                open(name, "w").close()
+                with self.subTest(bus=bus, name=name):
+                    drive, = self.drives(storage=[{"path": name, "bus": bus, "id": 0}])
+                    self.assertTrue(drive.startswith(f"file={name.replace(',', ',,')}{expected},if="), drive)
+
+    def test_media_format(self):
+        for name in ("a,b.iso", "a.img"):
+            open(name, "w").close()
+        self.assertEqual(self.drives(media=[
+            {"type": "CD-ROM", "path": "a,b.iso", "id": 0},
+            {"type": "CD-ROM", "path": "a.img", "id": 1},
+            {"type": "Floppy", "path": "a.img", "id": 0},
+            {"type": "CD-ROM", "path": "Empty", "id": 2},
+        ]), [
+            "media=cdrom,file=a,,b.iso,format=raw,if=ide,id=cdrom0",
+            "media=cdrom,file=a.img,if=ide,id=cdrom1",
+            "file=a.img,format=raw,if=floppy,id=floppy0",
+            "media=cdrom,if=ide,id=cdrom2",
+        ])
+
     def test_old_epyc_typo_is_corrected(self):
         self.assertIn("EPYC-Genoa", self.command(cpu={"model": "EPIC-Genoa", "cores": 1}))
+
+
+class BusyQmpTests(AppTestCase):
+    """The port accepts connections but never answers, as when QEMU has another client."""
+
+    def setUp(self):
+        super().setUp()
+        server = socket.create_server(("127.0.0.1", 0))
+        self.addCleanup(server.close)
+        self.port = server.getsockname()[1]
+
+    def test_connect_times_out(self):
+        client = QMPClient("127.0.0.1", self.port)
+        self.addCleanup(client.close)
+        with self.assertRaises(TimeoutError):
+            client.connect(timeout=0.2)
+
+    def test_restore_gives_up_but_keeps_metadata(self):
+        manager = VMManager(None)
+        manager.config.save_vm("A", make_config("A"))
+        VMProcess("A", {}, None).metadata.save({"name": "A", "qmp_port": self.port}, "A")
+        with patch.object(VMProcess, "RESTORE_TIMEOUT", 0.2), self.assertLogs(level="ERROR"):
+            self.assertEqual(manager.restore_vms(), {})
+        self.assertEqual(os.listdir("meta"), ["A.json"])
 
 
 class LifecycleTests(AppTestCase):

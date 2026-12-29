@@ -3,6 +3,7 @@ vms/
 build/
 dist/
 latest.log
+qemuwin.lock
 .vscode/
 __pycache__/
 Output/

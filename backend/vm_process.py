@@ -33,6 +33,13 @@ class VMProcess:
     }
     DEFAULT_NIC_MODEL = "e1000"
 
+    # Images whose format is known from their extension. QEMU detects the rest.
+    IMAGE_FORMATS = {".qcow2": "qcow2", ".raw": "raw", ".iso": "raw"}
+
+    # Seconds to wait for the QMP greeting
+    START_TIMEOUT = 60
+    RESTORE_TIMEOUT = 5
+
     def __init__(self, name, config, qmp_port):
         self.name = name
         self.config = config
@@ -96,7 +103,7 @@ class VMProcess:
             else:
                 raise TimeoutError("Timed out waiting for VM QMP")
 
-            self.qmp.connect()
+            self.qmp.connect(timeout=self.START_TIMEOUT)
 
             logging.info("VM Running")
             self._set_state(VMState.RUNNING)
@@ -214,7 +221,7 @@ class VMProcess:
 
                 cmd += [
                     "-drive",
-                    f"file={disk_path},if=none,id=disk{disk_id}",
+                    f"{self._drive_file(disk_path)},if=none,id=disk{disk_id}",
                     "-device",
                     (
                         f"scsi-hd,drive=disk{disk_id},"
@@ -232,7 +239,7 @@ class VMProcess:
 
                 cmd += [
                     "-drive",
-                    f"file={disk_path},if=none,id=disk{disk_id}",
+                    f"{self._drive_file(disk_path)},if=none,id=disk{disk_id}",
                     "-device",
                     (
                         f"scsi-hd,drive=disk{disk_id},"
@@ -243,7 +250,7 @@ class VMProcess:
             elif disk_bus == "ide":
                 cmd += [
                     "-drive",
-                    f"file={disk_path},if=ide"
+                    f"{self._drive_file(disk_path)},if=ide"
                 ]
 
             elif disk_bus == "sata":
@@ -256,7 +263,7 @@ class VMProcess:
 
                 cmd += [
                     "-drive",
-                    f"file={disk_path},if=none,id=disk{disk_id}",
+                    f"{self._drive_file(disk_path)},if=none,id=disk{disk_id}",
                     "-device",
                     (
                         f"ide-hd,drive=disk{disk_id},"
@@ -288,7 +295,7 @@ class VMProcess:
                     cmd += [
                         "-drive",
                         (
-                            f"media=cdrom,file={media_path},"
+                            f"media=cdrom,{self._drive_file(media_path)},"
                             f"if=ide,id=cdrom{media_id}"
                         )
                     ]
@@ -310,7 +317,7 @@ class VMProcess:
                     cmd += [
                         "-drive",
                         (
-                            f"file={media_path},"
+                            f"{self._drive_file(media_path, 'raw')},"
                             f"if=floppy,id=floppy{media_id}"
                         )
                     ]
@@ -361,6 +368,18 @@ class VMProcess:
         )
 
         return cmd
+
+    @classmethod
+    def _drive_file(cls, path, default_format=None):
+        """Return the -drive options that open an image file."""
+        extension = os.path.splitext(path)[1].lower()
+        image_format = cls.IMAGE_FORMATS.get(extension, default_format)
+
+        # QEMU reads ",," as a comma that is part of the value
+        option = f"file={path.replace(',', ',,')}"
+        if image_format:
+            option += f",format={image_format}"
+        return option
 
     def _add_network_args(self, cmd):
         networks = self.config.get("network")
@@ -413,39 +432,6 @@ class VMProcess:
             for arg in device_args
         ]
 
-    def _detect_format(self, path):
-        try:
-            settings = QSettings("QEMUWin", "QEMUWin")
-            qemu_path = settings.value("qemu/path")
-
-            if qemu_path:
-                qemu_img = os.path.join(
-                    str(qemu_path),
-                    "qemu-img.exe"
-                )
-            else:
-                qemu_img = "qemu-img.exe"
-
-            result = subprocess.run(
-                [qemu_img, "info", path],
-                capture_output=True,
-                text=True,
-                creationflags=subprocess.CREATE_NO_WINDOW,
-                check=False
-            )
-
-            for line in result.stdout.splitlines():
-                if "file format" in line:
-                    return line.split(":", 1)[1].strip()
-
-        except Exception:
-            logging.exception(
-                "Failed to detect disk format for %s",
-                path
-            )
-
-        return "raw"
-
     def _handle_qmp_event(self, event):
         event_name = event.get("event")
         logging.debug("Received QMP event: %s", event_name)
@@ -473,12 +459,14 @@ class VMProcess:
             self._set_state(VMState.STOPPED)
             return None
 
+        qmp = None
+
         try:
             qmp_port = data["qmp_port"]
             logging.debug("Connecting to QMP:%s", qmp_port)
 
             qmp = QMPClient("127.0.0.1", qmp_port)
-            qmp.connect()
+            qmp.connect(timeout=self.RESTORE_TIMEOUT)
 
             status = qmp.execute("query-status")
             run_state = status["return"]["status"]
@@ -511,11 +499,21 @@ class VMProcess:
                 "state": active_state
             }
 
+        except TimeoutError:
+            # Something is listening, so the VM may still be running. Keep the
+            # metadata to be able to restore it later.
+            logging.error("VM %s did not answer on QMP:%s", self.name, qmp_port)
+            qmp.close()
+            self._set_state(VMState.STOPPED)
+            return None
+
         except Exception:
             logging.exception(
                 "Failed to restore VM %s",
                 self.name
             )
+            if qmp:
+                qmp.close()
 
         self.metadata.delete(self.name)
         self._set_state(VMState.STOPPED)

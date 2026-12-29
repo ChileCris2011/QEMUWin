@@ -264,3 +264,5 @@ class VMManager:
             raise RuntimeError(command.stderr or "Failed to create disk image")
         else:
             logging.debug(command.stdout)
+
+        return path
