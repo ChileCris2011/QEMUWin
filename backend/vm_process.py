@@ -447,7 +447,7 @@ class VMProcess:
         event_name = event.get("event")
         logging.debug("Received QMP event: %s", event_name)
 
-        if event_name == "SHUTDOWN":
+        if event_name == "SHUTDOWN" and not self.killed:
             if self.process:
                 # QEMU may still be writing to the disks. _monitor finishes
                 # the stop once the process exits.
