@@ -74,7 +74,7 @@ class PageStorage(QWizardPage):
         self.disk_list.clear()
 
         for disk in self.disks:
-            if disk["mode"] == "create":
+            if disk.get("mode") == "create":
                 text = (
                     f"[NEW] {disk['path']}.{disk['fmat']} | "
                     f"{disk['fmat']} | "

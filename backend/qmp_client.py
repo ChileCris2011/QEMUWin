@@ -23,12 +23,17 @@ class QMPClient:
     # Connection
     # ---------------------------------
 
-    def connect(self):
-        self.sock = socket.create_connection((self.host, self.port))
+    def connect(self, timeout=5):
+        self.sock = socket.create_connection((self.host, self.port), timeout=timeout)
 
+        # QEMU serves one client at a time: while another one is connected,
+        # the connection is accepted but the greeting never arrives.
         greeting = self._recv_message()
         if "QMP" not in greeting:
             raise RuntimeError("Invalid QMP greeting")
+
+        # The reader thread waits for events for as long as the VM runs.
+        self.sock.settimeout(None)
 
         self._running = True
         self._reader_thread = threading.Thread(
@@ -183,6 +188,11 @@ class QMPClient:
             })
 
         return response
+
+    def wait_closed(self, timeout=None):
+        """Wait until every message sent before the connection closed was handled."""
+        if self._reader_thread:
+            self._reader_thread.join(timeout)
 
     def close(self):
         self._running = False

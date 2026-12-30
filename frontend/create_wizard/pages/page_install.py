@@ -4,8 +4,6 @@ from PyQt6.QtWidgets import (
 )
 from frontend.create_wizard.dialogs.add_media_dialog import AddMediaDialog
 
-from PyQt6.QtCore import Qt
-
 class PageInstall(QWizardPage):
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -34,32 +32,26 @@ class PageInstall(QWizardPage):
         self.setLayout(layout)
 
     def add_media(self):
-        floppys = len(self.media_list.findItems("[Floppy]", Qt.MatchFlag.MatchStartsWith))
-        dialog = AddMediaDialog(floppys < 2, self)
+        dialog = AddMediaDialog(self._count_floppys() < 2, self)
         if dialog.exec():
             data = dialog.get_data()
             display = f"[{data['type']}] {data['path']} | {data['bus']}"
-            self.media.append(f"{data['type']},{data['path']},{data['bus']}")
+            self.media.append(data)
             self.media_list.addItem(display)
-        floppys = len(self.media_list.findItems("[Floppy]", Qt.MatchFlag.MatchStartsWith)) # Yeah, didn't want to create a function
-        self.toomuchfloppys.setVisible(floppys >= 2)
+        self._update_floppy_warning()
 
     def remove_media(self):
         row = self.media_list.currentRow()
         if row >= 0:
             self.media_list.takeItem(row)
+            self.media.pop(row)
+            self._update_floppy_warning()
+
+    def _count_floppys(self):
+        return sum(media["type"] == "Floppy" for media in self.media)
+
+    def _update_floppy_warning(self):
+        self.toomuchfloppys.setVisible(self._count_floppys() >= 2)
 
     def get_data(self):
-        data = []
-
-        for media in self.media:
-            
-            elements = media.split(",")
-            
-            data.append({
-                "type": elements[0],
-                "path": elements[1],
-                "bus": elements[2]
-            })
-
-        return {"media": data}
+        return {"media": [dict(media) for media in self.media]}

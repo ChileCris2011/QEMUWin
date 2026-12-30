@@ -3,6 +3,7 @@ from app_version import APP_VERSION
 from PyQt6.QtWidgets import QApplication, QMessageBox
 from PyQt6.QtCore import QSettings
 from PyQt6.QtGui import QIcon
+from backend.single_instance import acquire_instance_lock
 from backend.vm_manager import VMManager
 from gui.main_window import MainWindow
 from gui.theme_manager import ThemeManager
@@ -12,6 +13,14 @@ import backend.error_handling as error_handler
 import tools.message_level
 
 settings = QSettings("QEMUWin", "QEMUWin")
+
+if __name__ == "__main__":
+    # Before clearing the log, which may be in use by the other instance.
+    instance_lock = acquire_instance_lock()
+    if instance_lock is None:
+        app = QApplication(sys.argv)
+        QMessageBox.warning(None, "QEMUWin", "QEMUWin is already running.")
+        sys.exit(1)
 
 open("./latest.log", "w", encoding="utf-8")
 

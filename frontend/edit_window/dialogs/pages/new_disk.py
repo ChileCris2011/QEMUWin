@@ -48,20 +48,23 @@ class NewDiskPage(QWidget):
         manager = VMManager(self.app)
 
         create_wizard = CreateDiskDialog(self)
-        if create_wizard.exec():
-            data = create_wizard.get_data()
+        if not create_wizard.exec():
+            return
 
-            if not data["path"]:
-                QMessageBox.warning(self, "Error", "Disk path is required.")
-                return
+        data = create_wizard.get_data()
 
-        manager._create_disk_file(data)
+        if not data["path"] or not data["name"]:
+            QMessageBox.warning(self, "Error", "Disk path and name is required.")
+            return
 
-        data.pop("mode")
-        data.pop("size")
-        
-        self.path = data["path"]
+        try:
+            path = manager._create_disk_file(data)
+        except (OSError, RuntimeError) as error:
+            QMessageBox.warning(self, "Cannot Create Disk", str(error))
+            return
 
+        self.path.setText(path)
+        self.bus.setCurrentText(data["bus"])
 
     def get_data(self):
         return {

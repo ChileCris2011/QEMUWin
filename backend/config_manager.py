@@ -1,6 +1,24 @@
 import os
 import json
+import logging
 import shutil
+
+
+def write_json_atomic(path, data):
+    """Replace path only once the new content is safely on disk."""
+    content = json.dumps(data, indent=4)
+    temp_path = f"{path}.tmp"
+    try:
+        with open(temp_path, "w", encoding="utf-8") as f:
+            f.write(content)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(temp_path, path)
+    except OSError:
+        if os.path.exists(temp_path):
+            os.remove(temp_path)
+        raise
+
 
 class ConfigManager:
     INVALID_FILENAME_CHARS = set('<>:"/\\|?*()')
@@ -35,13 +53,13 @@ class ConfigManager:
     def list_vms(self):
         names = []
         for path in self._iter_vm_paths():
-            try:
-                with open(path, "r", encoding="utf-8") as f:
-                    config = json.load(f)
+            config = self._read_config(path)
+            if config is not None:
                 names.append(config.get("name") or os.path.splitext(os.path.basename(path))[0])
-            except (OSError, json.JSONDecodeError):
-                names.append(os.path.splitext(os.path.basename(path))[0])
         return names
+
+    def list_unreadable_files(self):
+        return [path for path in self._iter_vm_paths() if self._read_config(path) is None]
 
     def load_vm(self, name):
         path = self._resolve_vm_path(name)
@@ -53,8 +71,20 @@ class ConfigManager:
     def save_vm(self, name, data):
         vm_name = data.get("name") or name
         path = self._find_vm_path_by_name(vm_name) or self._available_vm_path(vm_name)
-        with open(path, "w", encoding="utf-8") as f:
-            json.dump(data, f, indent=4)
+        write_json_atomic(path, data)
+
+    def rename_vm(self, name, data):
+        """Save data over the config of an existing VM, whose name changes to data["name"]."""
+        path = self._resolve_vm_path(name)
+        if not path or not os.path.exists(path):
+            raise FileNotFoundError(name)
+
+        # The old file is replaced in place, so a valid config exists at all times.
+        write_json_atomic(path, data)
+        try:
+            self.normalize_vm_filename(data["name"])
+        except OSError:
+            logging.exception("VM was renamed, but its config file kept the old filename")
 
     def delete_vm(self, name):
         path = self._resolve_vm_path(name)
@@ -92,18 +122,26 @@ class ConfigManager:
             if os.path.isfile(path) and filename.endswith(".json"):
                 yield path
 
+    @staticmethod
+    def _read_config(path):
+        """Return the config stored in path, or None if it isn't a usable config."""
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                config = json.load(f)
+        except (OSError, ValueError):
+            return None
+
+        if not isinstance(config, dict) or not isinstance(config.get("name", ""), (str, type(None))):
+            return None
+        return config
+
     def _resolve_vm_path(self, name):
         return self._find_vm_path_by_name(name) or self._legacy_vm_path(name)
 
     def _find_vm_path_by_name(self, name):
         for path in self._iter_vm_paths():
-            try:
-                with open(path, "r", encoding="utf-8") as f:
-                    config = json.load(f)
-            except (OSError, json.JSONDecodeError):
-                continue
-
-            if config.get("name") == name:
+            config = self._read_config(path)
+            if config is not None and config.get("name") == name:
                 return path
 
         return None
@@ -132,10 +170,8 @@ class ConfigManager:
         if not os.path.exists(path):
             return path
 
-        try:
-            with open(path, "r", encoding="utf-8") as f:
-                config = json.load(f)
-        except (OSError, json.JSONDecodeError):
+        config = self._read_config(path)
+        if config is None:
             return path
 
         if not config.get("name") or config.get("name") == name:

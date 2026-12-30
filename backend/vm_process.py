@@ -1,5 +1,6 @@
 import logging
 import os
+import shutil
 import subprocess
 import threading
 import time
@@ -25,6 +26,19 @@ class VMProcess:
         "sb16": ["-device", "sb16,audiodev={backend_id}"],
         "virtio": ["-device", "virtio-sound-pci,audiodev={backend_id}"],
     }
+
+    NIC_MODELS = {
+        "e1000", "igb", "ne2k_pci", "pcnet", "rtl8139",
+        "tulip", "usb-net", "virtio-net-pci", "vmxnet3",
+    }
+    DEFAULT_NIC_MODEL = "e1000"
+
+    # Images whose format is known from their extension. QEMU detects the rest.
+    IMAGE_FORMATS = {".qcow2": "qcow2", ".raw": "raw", ".iso": "raw"}
+
+    # Seconds to wait for the QMP greeting
+    START_TIMEOUT = 60
+    RESTORE_TIMEOUT = 5
 
     def __init__(self, name, config, qmp_port):
         self.name = name
@@ -89,7 +103,7 @@ class VMProcess:
             else:
                 raise TimeoutError("Timed out waiting for VM QMP")
 
-            self.qmp.connect()
+            self.qmp.connect(timeout=self.START_TIMEOUT)
 
             logging.info("VM Running")
             self._set_state(VMState.RUNNING)
@@ -142,19 +156,18 @@ class VMProcess:
                 "qemu-system-x86_64.exe"
             )
         else:
-            executable = "qemu-system-x86_64.exe"
+            executable = shutil.which("qemu-system-x86_64.exe")
             logging.debug("Using QEMU from environment PATH")
 
-        if not os.path.exists(executable):
+        if not executable or not os.path.exists(executable):
             raise FileNotFoundError("QEMU executable does not exist or can't be accessed")
 
         cmd = [executable]
 
-        systemUuid = self.config.get("uuid")
-        cmd += [
-            "-uuid",
-            str(systemUuid)
-        ]
+        # VMs created by older versions don't have one
+        system_uuid = self.config.get("uuid")
+        if system_uuid:
+            cmd += ["-uuid", str(system_uuid)]
 
         machine = self.config.get("machine")
         if machine == "pc-i440fx":
@@ -170,7 +183,8 @@ class VMProcess:
         ]
 
         cpu_type = self.config.get("cpu") or {}
-        cpu_model = cpu_type.get("model", "qemu64")
+        # Older versions saved some EPYC models with a typo
+        cpu_model = str(cpu_type.get("model", "qemu64")).replace("EPIC-", "EPYC-")
         cpu_cores = cpu_type.get("cores", 1)
 
         # Host CPU requires hardware acceleration.
@@ -212,7 +226,7 @@ class VMProcess:
 
                 cmd += [
                     "-drive",
-                    f"file={disk_path},if=none,id=disk{disk_id}",
+                    f"{self._drive_file(disk_path)},if=none,id=disk{disk_id}",
                     "-device",
                     (
                         f"scsi-hd,drive=disk{disk_id},"
@@ -230,7 +244,7 @@ class VMProcess:
 
                 cmd += [
                     "-drive",
-                    f"file={disk_path},if=none,id=disk{disk_id}",
+                    f"{self._drive_file(disk_path)},if=none,id=disk{disk_id}",
                     "-device",
                     (
                         f"scsi-hd,drive=disk{disk_id},"
@@ -241,7 +255,7 @@ class VMProcess:
             elif disk_bus == "ide":
                 cmd += [
                     "-drive",
-                    f"file={disk_path},if=ide"
+                    f"{self._drive_file(disk_path)},if=ide"
                 ]
 
             elif disk_bus == "sata":
@@ -254,7 +268,7 @@ class VMProcess:
 
                 cmd += [
                     "-drive",
-                    f"file={disk_path},if=none,id=disk{disk_id}",
+                    f"{self._drive_file(disk_path)},if=none,id=disk{disk_id}",
                     "-device",
                     (
                         f"ide-hd,drive=disk{disk_id},"
@@ -286,7 +300,7 @@ class VMProcess:
                     cmd += [
                         "-drive",
                         (
-                            f"media=cdrom,file={media_path},"
+                            f"media=cdrom,{self._drive_file(media_path)},"
                             f"if=ide,id=cdrom{media_id}"
                         )
                     ]
@@ -308,7 +322,7 @@ class VMProcess:
                     cmd += [
                         "-drive",
                         (
-                            f"file={media_path},"
+                            f"{self._drive_file(media_path, 'raw')},"
                             f"if=floppy,id=floppy{media_id}"
                         )
                     ]
@@ -341,6 +355,7 @@ class VMProcess:
         elif pointing_device != "ps2":
             raise ValueError(f"Unsupported pointing device: {pointing_device}")
 
+        self._add_network_args(cmd)
 
         boot_order = self.config.get("boot")
         if boot_order:
@@ -362,6 +377,55 @@ class VMProcess:
 
         return cmd
 
+    @classmethod
+    def _drive_file(cls, path, default_format=None):
+        """Return the -drive options that open an image file."""
+        extension = os.path.splitext(path)[1].lower()
+        image_format = cls.IMAGE_FORMATS.get(extension, default_format)
+
+        # QEMU reads ",," as a comma that is part of the value
+        option = f"file={path.replace(',', ',,')}"
+        if image_format:
+            option += f",format={image_format}"
+        return option
+
+    def _add_network_args(self, cmd):
+        networks = self.config.get("network")
+        if networks is None:
+            return
+
+        extra_args = self.config.get("qargs")
+        if isinstance(extra_args, list) and any(
+            str(arg).lstrip("-") in ("nic", "net", "netdev") and str(arg).startswith("-")
+            for arg in extra_args
+        ):
+            logging.info("Network is configured by the additional QEMU args")
+            return
+
+        networks = [net for net in networks if net.get("type") != "None"]
+        if not networks:
+            # Without this, QEMU adds a default card with access to the network.
+            cmd += ["-nic", "none"]
+            return
+
+        for index, net in enumerate(networks):
+            net_type = net.get("type")
+            if net_type != "User (NAT)":
+                logging.warning("Network type %s is not supported yet. Using User (NAT)", net_type)
+
+            model = net.get("model")
+            if model not in self.NIC_MODELS:
+                logging.warning("%s can't be used as a network card. Using %s", model, self.DEFAULT_NIC_MODEL)
+                model = self.DEFAULT_NIC_MODEL
+
+            if model == "usb-net" and "-usb" not in cmd:
+                cmd += ["-usb"]
+
+            cmd += [
+                "-netdev", f"user,id=net{index}",
+                "-device", f"{model},netdev=net{index}"
+            ]
+
     def _add_audio_args(self, cmd):
         audio_model = self.config.get("audio")
         if not audio_model or audio_model == "None":
@@ -379,52 +443,22 @@ class VMProcess:
             for arg in device_args
         ]
 
-    def _detect_format(self, path):
-        try:
-            settings = QSettings("QEMUWin", "QEMUWin")
-            qemu_path = settings.value("qemu/path")
-
-            if qemu_path:
-                qemu_img = os.path.join(
-                    str(qemu_path),
-                    "qemu-img.exe"
-                )
-            else:
-                qemu_img = "qemu-img.exe"
-
-            result = subprocess.run(
-                [qemu_img, "info", path],
-                capture_output=True,
-                text=True,
-                creationflags=subprocess.CREATE_NO_WINDOW,
-                check=False
-            )
-
-            for line in result.stdout.splitlines():
-                if "file format" in line:
-                    return line.split(":", 1)[1].strip()
-
-        except Exception:
-            logging.exception(
-                "Failed to detect disk format for %s",
-                path
-            )
-
-        return "raw"
-
     def _handle_qmp_event(self, event):
         event_name = event.get("event")
         logging.debug("Received QMP event: %s", event_name)
 
-        if event_name == "SHUTDOWN":
-            self._set_state(VMState.STOPPED)
-            self.metadata.delete(self.name)
-
-            if self.on_stopped:
-                self.on_stopped(self.name)
+        if event_name == "SHUTDOWN" and not self.killed:
+            if self.process:
+                # QEMU may still be writing to the disks. _monitor finishes
+                # the stop once the process exits.
+                self._set_state(VMState.STOPPING)
+            else:
+                # Restored VMs have no process to wait for.
+                self._finish(VMState.STOPPED)
 
         elif event_name == "STOP":
-            self._set_state(VMState.PAUSED)
+            if self.state != VMState.STOPPING:
+                self._set_state(VMState.PAUSED)
 
         elif event_name == "RESUME":
             self._set_state(VMState.RUNNING)
@@ -436,12 +470,14 @@ class VMProcess:
             self._set_state(VMState.STOPPED)
             return None
 
+        qmp = None
+
         try:
             qmp_port = data["qmp_port"]
             logging.debug("Connecting to QMP:%s", qmp_port)
 
             qmp = QMPClient("127.0.0.1", qmp_port)
-            qmp.connect()
+            qmp.connect(timeout=self.RESTORE_TIMEOUT)
 
             status = qmp.execute("query-status")
             run_state = status["return"]["status"]
@@ -474,11 +510,21 @@ class VMProcess:
                 "state": active_state
             }
 
+        except TimeoutError:
+            # Something is listening, so the VM may still be running. Keep the
+            # metadata to be able to restore it later.
+            logging.error("VM %s did not answer on QMP:%s", self.name, qmp_port)
+            qmp.close()
+            self._set_state(VMState.STOPPED)
+            return None
+
         except Exception:
             logging.exception(
                 "Failed to restore VM %s",
                 self.name
             )
+            if qmp:
+                qmp.close()
 
         self.metadata.delete(self.name)
         self._set_state(VMState.STOPPED)
@@ -507,14 +553,14 @@ class VMProcess:
                 return
 
             if absolute_mouse.get("current"):
-                logging.degub(
+                logging.debug(
                     "QEMU is already using absolute mouse input: %s",
                     absolute_mouse.get("name")
                 )
                 return
 
             self.qmp.set_mouse(absolute_mouse["index"])
-            logging.degib(
+            logging.debug(
                 "Selected absolute QEMU mouse input: %s",
                 absolute_mouse.get("name")
             )
@@ -529,25 +575,20 @@ class VMProcess:
         stdout, stderr = self.process.communicate()
         code = self.process.returncode
 
-        time.sleep(2)
+        # Handle the last events first, so none can change the final state.
+        if self.qmp:
+            self.qmp.wait_closed(timeout=2)
 
-        if self.state not in (
-            VMState.STOPPING,
-            VMState.STOPPED
-        ):
-            if code == 0:
-                if self.killed:
-                    self._set_state(VMState.KILLED)
-                    self.killed = False
-                else:
-                    self._set_state(VMState.STOPPED)
-            else:
-                self._set_state(VMState.ERROR)
+        if self.state == VMState.STOPPING:
+            final_state = VMState.STOPPED
+        elif code != 0:
+            final_state = VMState.ERROR
+        elif self.killed:
+            final_state = VMState.KILLED
+        else:
+            final_state = VMState.STOPPED
 
-        self.metadata.delete(self.name)
-
-        if self.on_stopped:
-            self.on_stopped(self.name)
+        self._finish(final_state)
 
         if stdout:
             logging.debug("QEMU stdout:\n%s", stdout)
@@ -560,6 +601,19 @@ class VMProcess:
             )
         elif stderr:
             logging.warning("QEMU stderr:\n%s", stderr)
+
+    def _finish(self, final_state):
+        # Clean up before reporting the state: once the VM is seen as stopped
+        # it can be started again under the same name.
+        try:
+            self.metadata.delete(self.name)
+        except OSError:
+            logging.exception("Failed to delete metadata of VM %s", self.name)
+
+        if self.on_stopped:
+            self.on_stopped(self)
+
+        self._set_state(final_state)
 
     def _terminate_failed_start(self):
         if self.qmp:
